@@ -119,6 +119,39 @@ class TypesenseEngineTest extends TestCase
         $this->assertEquals('id:!=[1, 2, 3]', $this->invokeMethod($this->engine, 'parseWhereNotInFilter', [[1, 2, 3], 'id']));
     }
 
+    public function test_parse_where_in_filter_quotes_values_that_contain_filter_syntax()
+    {
+        $this->assertEquals('category:=[`b, c`, books]', $this->invokeMethod($this->engine, 'parseWhereInFilter', [['b, c', 'books'], 'category']));
+        $this->assertEquals('category:=[`x&&y`]', $this->invokeMethod($this->engine, 'parseWhereInFilter', [['x&&y'], 'category']));
+        $this->assertEquals('category:=[`a||b`, `[x]`]', $this->invokeMethod($this->engine, 'parseWhereInFilter', [['a||b', '[x]'], 'category']));
+        $this->assertEquals('category:=[hello world, a-b.c_d]', $this->invokeMethod($this->engine, 'parseWhereInFilter', [['hello world', 'a-b.c_d'], 'category']));
+    }
+
+    public function test_parse_where_not_in_filter_quotes_values_that_contain_filter_syntax()
+    {
+        $this->assertEquals('category:!=[`b, c`]', $this->invokeMethod($this->engine, 'parseWhereNotInFilter', [['b, c'], 'category']));
+    }
+
+    public function test_parse_where_filter_quotes_values_that_contain_filter_syntax()
+    {
+        $this->assertEquals('category:=`x&&y`', $this->invokeMethod($this->engine, 'parseWhereFilter', ['x&&y', 'category']));
+        $this->assertEquals('category:=`b, c`', $this->invokeMethod($this->engine, 'parseWhereFilter', ['b, c', 'category']));
+        $this->assertEquals('category:=hello world', $this->invokeMethod($this->engine, 'parseWhereFilter', ['hello world', 'category']));
+    }
+
+    public function test_numbers_stay_bare_so_numeric_fields_accept_them()
+    {
+        $this->assertEquals('rank:=[1, -2, 3.5]', $this->invokeMethod($this->engine, 'parseWhereInFilter', [['1', -2, 3.5], 'rank']));
+        $this->assertEquals('rank:=7', $this->invokeMethod($this->engine, 'parseWhereFilter', ['7', 'rank']));
+    }
+
+    public function test_a_backtick_in_a_value_throws_because_typesense_cannot_escape_it()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->invokeMethod($this->engine, 'parseWhereInFilter', [['a`b'], 'category']);
+    }
+
     public function test_update_method(): void
     {
         Config::shouldReceive('get')->with('scout.typesense.import_action', m::any())->andReturn('upsert');

@@ -435,7 +435,7 @@ class TypesenseEngine extends Engine
     {
         return is_array($value)
             ? sprintf('%s:%s', $key, implode('', $value))
-            : sprintf('%s:=%s', $key, $value);
+            : sprintf('%s:=%s', $key, $this->parseFilterText($value));
     }
 
     /**
@@ -447,7 +447,7 @@ class TypesenseEngine extends Engine
      */
     protected function parseWhereInFilter(array $value, string $key): string
     {
-        return sprintf('%s:=[%s]', $key, implode(', ', $value));
+        return sprintf('%s:=[%s]', $key, implode(', ', array_map([$this, 'parseFilterText'], $value)));
     }
 
     /**
@@ -459,7 +459,30 @@ class TypesenseEngine extends Engine
      */
     protected function parseWhereNotInFilter(array $value, string $key): string
     {
-        return sprintf('%s:!=[%s]', $key, implode(', ', $value));
+        return sprintf('%s:!=[%s]', $key, implode(', ', array_map([$this, 'parseFilterText'], $value)));
+    }
+
+    /**
+     * Format one filter value. Typesense reads a comma, `&&`, `||` or a bracket in a bare value as
+     * syntax. A value with one of them, or an empty value, is quoted in backticks. Numbers and
+     * plain words stay bare, because Typesense rejects backticks on numeric fields.
+     *
+     * @param  string|int|float  $value
+     * @return string
+     */
+    protected function parseFilterText(string|int|float $value): string
+    {
+        $text = (string) $value;
+
+        if (is_numeric($text) || preg_match('/^[\p{L}\p{N}_. -]+$/u', $text)) {
+            return $text;
+        }
+
+        if (str_contains($text, '`')) {
+            throw new \InvalidArgumentException("Typesense can't filter by [{$text}], because it has no way to escape a backtick.");
+        }
+
+        return "`{$text}`";
     }
 
     /**
