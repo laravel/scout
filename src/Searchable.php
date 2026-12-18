@@ -456,12 +456,20 @@ trait Searchable
             return $this->toArray();
         }
 
+        $aliases = array_flip($this->searchableFieldAliases());
+
         $searchable = [];
 
         foreach ($fields as $field) {
             $segments = $this->searchableFieldSegments($field);
 
-            data_set($searchable, implode('.', $segments), $this->resolveSearchableFieldValue($this, $segments));
+            $value = $this->resolveSearchableFieldValue($this, $segments);
+
+            if (isset($aliases[$field])) {
+                $searchable[$aliases[$field]] = $value;
+            } else {
+                data_set($searchable, implode('.', $segments), $value);
+            }
         }
 
         return $searchable;
@@ -474,7 +482,23 @@ trait Searchable
      */
     public function searchableFields()
     {
-        return static::resolveSearchAttribute(SearchUsing::class)?->fields;
+        $fields = static::resolveSearchAttribute(SearchUsing::class)?->fields;
+
+        return $fields === null ? null : array_values($fields);
+    }
+
+    /**
+     * Get the fields given an alias by the SearchUsing attribute, keyed by their alias.
+     *
+     * @return array<string, string>
+     */
+    public function searchableFieldAliases()
+    {
+        return array_filter(
+            static::resolveSearchAttribute(SearchUsing::class)?->fields ?? [],
+            fn ($key) => is_string($key),
+            ARRAY_FILTER_USE_KEY,
+        );
     }
 
     /**

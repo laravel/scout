@@ -10,7 +10,7 @@ class SearchUsing
     /**
      * Create a new attribute instance.
      *
-     * @param  array<int, string>  $fields
+     * @param  array<int|string, string>  $fields
      */
     public function __construct(public array $fields)
     {
