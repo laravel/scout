@@ -5,7 +5,7 @@ namespace Laravel\Scout\Attributes;
 use Attribute;
 use Illuminate\Support\Arr;
 
-#[Attribute]
+#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 class SearchUsingFullText
 {
     /**
