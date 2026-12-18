@@ -2,6 +2,9 @@
 
 namespace Laravel\Scout\Traits;
 
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Database\Eloquent\Model;
+
 trait ConfiguresJobOptions
 {
     /**
@@ -33,6 +36,20 @@ trait ConfiguresJobOptions
     public $failOnTimeout = true;
 
     /**
+     * The number of seconds to debounce the job for.
+     *
+     * @var int|null
+     */
+    public $debounceFor;
+
+    /**
+     * The maximum number of seconds the job can be debounced before it is forced to run.
+     *
+     * @var int|null
+     */
+    public $debounceMaxWait;
+
+    /**
      * Configure the job.
      *
      * @return void
@@ -53,5 +70,32 @@ trait ConfiguresJobOptions
             ! is_null($maxExceptions = config('scout.jobs.max_exceptions'))) {
             $this->maxExceptions = $maxExceptions;
         }
+
+        if (! isset($this->debounceFor) &&
+            ! $this instanceof ShouldBeUnique &&
+            ! is_null($debounceFor = config('scout.jobs.debounce_for'))) {
+            $this->debounceFor = $debounceFor;
+        }
+
+        if (! isset($this->debounceMaxWait) &&
+            ! $this instanceof ShouldBeUnique &&
+            ! is_null($debounceMaxWait = config('scout.jobs.debounce_max_wait'))) {
+            $this->debounceMaxWait = $debounceMaxWait;
+        }
+    }
+
+    /**
+     * Get the debounce identifier for the job.
+     *
+     * @return string
+     */
+    public function debounceId()
+    {
+        return md5(json_encode([
+            $this->models->getQueueableClass(),
+            $this->models->map(function (Model $model) {
+                return $model->getScoutKey();
+            })->sort()->values()->all(),
+        ]));
     }
 }
