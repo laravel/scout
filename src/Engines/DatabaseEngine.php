@@ -13,6 +13,7 @@ use Laravel\Scout\Attributes\SearchUsingPrefix;
 use Laravel\Scout\Builder;
 use Laravel\Scout\Contracts\PaginatesEloquentModelsUsingDatabase;
 use Laravel\Scout\Contracts\SupportsSemanticSearch;
+use Laravel\Scout\Engines\Concerns\ConstrainsSearchableFields;
 use Laravel\Scout\Engines\Concerns\PaginatesDatabaseVectorSearch;
 use Laravel\Scout\Engines\Concerns\PerformsDatabaseVectorSearch;
 use Laravel\Scout\SearchableSchema;
@@ -21,6 +22,7 @@ use RuntimeException;
 
 class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatabase, SupportsSemanticSearch
 {
+    use ConstrainsSearchableFields;
     use PaginatesDatabaseVectorSearch;
     use PerformsDatabaseVectorSearch;
 
@@ -553,20 +555,8 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
     {
         return $query->when(! is_null($builder->callback), function ($query) use ($builder) {
             call_user_func($builder->callback, $query, $builder, $builder->query);
-        })->when(! $builder->callback && count($builder->wheres) > 0, function ($query) use ($builder) {
-            foreach ($builder->wheres as $where) {
-                if ($where['field'] !== '__soft_deleted') {
-                    $query->where($where['field'], $where['operator'], $where['value']);
-                }
-            }
-        })->when(! $builder->callback && count($builder->whereIns) > 0, function ($query) use ($builder) {
-            foreach ($builder->whereIns as $key => $values) {
-                $query->whereIn($key, $values);
-            }
-        })->when(! $builder->callback && count($builder->whereNotIns) > 0, function ($query) use ($builder) {
-            foreach ($builder->whereNotIns as $key => $values) {
-                $query->whereNotIn($key, $values);
-            }
+        })->when(! $builder->callback, function ($query) use ($builder) {
+            $this->applySearchableFieldConstraints($query, $builder);
         })->when(! is_null($builder->queryCallback), function ($query) use ($builder) {
             call_user_func($builder->queryCallback, $query);
         });
@@ -693,7 +683,9 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
             $columns = array_merge($columns, $attribute->columns);
         }
 
-        return $columns;
+        $aliases = method_exists($builder->model, 'searchableFieldAliases') ? $builder->model->searchableFieldAliases() : [];
+
+        return array_map(fn ($column) => $aliases[$column] ?? $column, $columns);
     }
 
     /**
