@@ -3,13 +3,23 @@
 namespace Laravel\Scout;
 
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Collection as BaseCollection;
+use Illuminate\Support\Str;
 use Laravel\Scout\Attributes\SearchableAs;
+use Laravel\Scout\Attributes\SearchUsing;
 use ReflectionClass;
 
 trait Searchable
 {
+    /**
+     * The resolved class attributes for each searchable model.
+     *
+     * @var array<string, object|null>
+     */
+    protected static $resolvedSearchAttributes = [];
+
     /**
      * Additional metadata attributes managed by Scout.
      *
@@ -216,6 +226,12 @@ trait Searchable
      */
     public function makeSearchableUsing(BaseCollection $models)
     {
+        $relations = $this->searchableRelations();
+
+        if ($relations !== [] && $models instanceof EloquentCollection) {
+            $models->loadMissing($relations);
+        }
+
         return $models;
     }
 
@@ -434,7 +450,114 @@ trait Searchable
      */
     public function toSearchableArray()
     {
-        return $this->toArray();
+        $fields = $this->searchableFields();
+
+        if ($fields === null) {
+            return $this->toArray();
+        }
+
+        $searchable = [];
+
+        foreach ($fields as $field) {
+            $segments = $this->searchableFieldSegments($field);
+
+            data_set($searchable, implode('.', $segments), $this->resolveSearchableFieldValue($this, $segments));
+        }
+
+        return $searchable;
+    }
+
+    /**
+     * Get the fields named by the SearchUsing attribute, if the model has one.
+     *
+     * @return array<int, string>|null
+     */
+    public function searchableFields()
+    {
+        return static::resolveSearchAttribute(SearchUsing::class)?->fields;
+    }
+
+    /**
+     * Resolve the given attribute from the model class or its nearest parent that declares it.
+     *
+     * @template TAttribute of object
+     *
+     * @param  class-string<TAttribute>  $attributeClass
+     * @return TAttribute|null
+     */
+    public static function resolveSearchAttribute(string $attributeClass)
+    {
+        $key = static::class.'@'.$attributeClass;
+
+        if (array_key_exists($key, static::$resolvedSearchAttributes)) {
+            return static::$resolvedSearchAttributes[$key];
+        }
+
+        $reflection = new ReflectionClass(static::class);
+
+        do {
+            if ($attributes = $reflection->getAttributes($attributeClass)) {
+                return static::$resolvedSearchAttributes[$key] = $attributes[0]->newInstance();
+            }
+        } while ($reflection = $reflection->getParentClass());
+
+        return static::$resolvedSearchAttributes[$key] = null;
+    }
+
+    /**
+     * Get the relationships the searchable fields read from, such as "author" for "author.name".
+     *
+     * @return array<int, string>
+     */
+    public function searchableRelations()
+    {
+        return collect($this->searchableFields() ?? [])
+            ->map(fn ($field) => Str::before($field, '->'))
+            ->filter(fn ($path) => str_contains($path, '.') && $this->isRelation(Str::before($path, '.')))
+            ->map(fn ($path) => Str::beforeLast($path, '.'))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Split a searchable field, such as "author.meta->title", into its relationships, attribute, and JSON keys.
+     *
+     * @param  string  $field
+     * @return array<int, string>
+     */
+    protected function searchableFieldSegments(string $field)
+    {
+        return array_merge(
+            explode('.', Str::before($field, '->')),
+            str_contains($field, '->') ? explode('->', Str::after($field, '->')) : [],
+        );
+    }
+
+    /**
+     * Resolve the value of a searchable field, collecting it from each model of a "many" relationship.
+     *
+     * @param  mixed  $target
+     * @param  array<int, string>  $segments
+     * @return mixed
+     */
+    protected function resolveSearchableFieldValue($target, array $segments)
+    {
+        foreach ($segments as $index => $segment) {
+            if ($target instanceof BaseCollection) {
+                return $target->map(fn ($item) => $this->resolveSearchableFieldValue($item, array_slice($segments, $index)))
+                    ->flatten()
+                    ->all();
+            }
+
+            if (is_string($target) && is_array($decoded = json_decode($target, true))) {
+                $target = $decoded;
+            }
+
+            $target = data_get($target, $segment);
+        }
+
+        return $target;
     }
 
     /**

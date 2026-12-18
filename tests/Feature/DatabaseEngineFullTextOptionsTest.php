@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Laravel\Scout\Attributes\SearchUsingFullText;
 use Laravel\Scout\Builder;
 use Laravel\Scout\Engines\DatabaseEngine;
+use Laravel\Scout\Searchable;
 use Laravel\Scout\SearchableSchema;
 use Orchestra\Testbench\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -21,6 +22,18 @@ class DatabaseEngineFullTextOptionsTest extends TestCase
         $this->assertSame(
             ['mode' => 'natural', 'rank' => 'foo', 'expand' => true],
             $this->fullTextOptions(new LegacyFullTextOptionsModel)
+        );
+    }
+
+    public function test_options_can_be_placed_on_the_class()
+    {
+        $this->assertSame(
+            ['mode' => 'boolean', 'expanded' => true],
+            $this->fullTextOptions(new ClassFullTextOptionsModel)
+        );
+        $this->assertSame(
+            ['title', 'body'],
+            (fn () => $this->getFullTextColumns(new Builder(new ClassFullTextOptionsModel, 'query')))->call(new DatabaseEngine)
         );
     }
 
@@ -66,4 +79,12 @@ class LegacyFullTextOptionsModel extends Model
     {
         return [];
     }
+}
+
+#[SearchUsingFullText(['title', 'body'], ['mode' => 'boolean', 'expanded' => true])]
+class ClassFullTextOptionsModel extends Model
+{
+    use Searchable;
+
+    protected $connection = 'testing';
 }

@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Arr;
 use Illuminate\Support\LazyCollection;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Scout\Attributes\SearchUsingFullText;
 use Laravel\Scout\Attributes\SearchUsingPrefix;
@@ -202,7 +203,7 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
     {
         $query = $this->initializeSearchQuery(
             $builder,
-            array_keys($builder->model->toSearchableArray()),
+            $this->getSearchableColumns($builder),
             $this->getPrefixColumns($builder),
             $this->getFullTextColumns($builder)
         );
@@ -278,6 +279,14 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
                     continue;
                 } else {
                     if ($canSearchPrimaryKey && $column === $builder->model->getScoutKeyName()) {
+                        continue;
+                    }
+
+                    if ($this->isRelationColumn($builder, $column)) {
+                        $query->orWhereHas(Str::beforeLast(Str::before($column, '->'), '.'), function ($query) use ($column, $builder, $prefixColumns) {
+                            $this->addRelatedTextSearchConstraints($query, $builder, $column, in_array($column, $prefixColumns));
+                        });
+
                         continue;
                     }
 
@@ -587,6 +596,64 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
     }
 
     /**
+     * Add the search constraints for a field on a related model, such as "author.name", using the related model's search strategies.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  \Laravel\Scout\Builder  $builder
+     * @param  string  $column
+     * @param  bool  $prefix
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    protected function addRelatedTextSearchConstraints($query, Builder $builder, string $column, bool $prefix)
+    {
+        $column = Str::after($column, Str::beforeLast(Str::before($column, '->'), '.').'.');
+
+        $related = new Builder($query->getModel(), $builder->query);
+
+        $options = $this->getFullTextOptions($related);
+
+        $related->options(array_merge(
+            Arr::only($builder->options, ['trigram_mode']),
+            ['trigram' => array_values(array_intersect(Arr::wrap($options['trigram'] ?? []), [$column]))],
+        ));
+
+        return $this->addTextSearchConstraints(
+            $query,
+            $related,
+            [$column],
+            $prefix || in_array($column, $this->getPrefixColumns($related)) ? [$column] : [],
+            array_values(array_intersect($this->getFullTextColumns($related), [$column])),
+        );
+    }
+
+    /**
+     * Get the columns to search: the model's searchable fields, or the keys of its searchable array.
+     *
+     * @param  \Laravel\Scout\Builder  $builder
+     * @return array<int, string>
+     */
+    protected function getSearchableColumns(Builder $builder)
+    {
+        $fields = method_exists($builder->model, 'searchableFields') ? $builder->model->searchableFields() : null;
+
+        return $fields ?? array_keys($builder->model->toSearchableArray());
+    }
+
+    /**
+     * Determine if the column is on a related model, such as "author.name", rather than a qualified column.
+     *
+     * @param  \Laravel\Scout\Builder  $builder
+     * @param  string  $column
+     * @return bool
+     */
+    protected function isRelationColumn(Builder $builder, string $column)
+    {
+        $path = Str::before($column, '->');
+
+        return str_contains($path, '.') && $builder->model->isRelation(Str::before($path, '.'));
+    }
+
+    /**
      * Get the full-text columns for the query.
      *
      * @param  \Laravel\Scout\Builder  $builder
@@ -594,7 +661,10 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
      */
     protected function getFullTextColumns(Builder $builder)
     {
-        return $this->getAttributeColumns($builder, SearchUsingFullText::class);
+        return array_values(array_filter(
+            $this->getAttributeColumns($builder, SearchUsingFullText::class),
+            fn ($column) => ! $this->isRelationColumn($builder, $column),
+        ));
     }
 
     /**
@@ -619,15 +689,35 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
     {
         $columns = [];
 
-        foreach ((new ReflectionMethod($builder->model, 'toSearchableArray'))->getAttributes() as $attribute) {
-            if ($attribute->getName() !== $attributeClass) {
-                continue;
-            }
-
-            $columns = array_merge($columns, Arr::wrap($attribute->getArguments()[0]));
+        foreach ($this->getSearchAttributes($builder, $attributeClass) as $attribute) {
+            $columns = array_merge($columns, $attribute->columns);
         }
 
         return $columns;
+    }
+
+    /**
+     * Get the given attribute from the model's "toSearchableArray" method, falling back to the model class or its nearest parent.
+     *
+     * @param  \Laravel\Scout\Builder  $builder
+     * @param  class-string  $attributeClass
+     * @return array<int, object>
+     */
+    protected function getSearchAttributes(Builder $builder, $attributeClass)
+    {
+        $attributes = method_exists($builder->model, 'toSearchableArray')
+            ? (new ReflectionMethod($builder->model, 'toSearchableArray'))->getAttributes($attributeClass)
+            : [];
+
+        if ($attributes !== []) {
+            return array_map(fn ($attribute) => $attribute->newInstance(), $attributes);
+        }
+
+        if (! method_exists($builder->model, 'resolveSearchAttribute')) {
+            return [];
+        }
+
+        return array_filter([$builder->model::resolveSearchAttribute($attributeClass)]);
     }
 
     /**
@@ -640,10 +730,8 @@ class DatabaseEngine extends Engine implements PaginatesEloquentModelsUsingDatab
     {
         $options = [];
 
-        foreach ((new ReflectionMethod($builder->model, 'toSearchableArray'))->getAttributes(SearchUsingFullText::class) as $attribute) {
-            $arguments = $attribute->getArguments()[1] ?? [];
-
-            $options = array_merge($options, Arr::wrap($arguments));
+        foreach ($this->getSearchAttributes($builder, SearchUsingFullText::class) as $attribute) {
+            $options = array_merge($options, $attribute->options);
         }
 
         return array_merge($options, Arr::only($builder->options, ['mode', 'language', 'trigram', 'trigram_mode', 'rank', 'expanded']));
