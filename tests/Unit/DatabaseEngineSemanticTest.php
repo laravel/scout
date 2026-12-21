@@ -176,6 +176,30 @@ class DatabaseEngineSemanticTest extends TestCase
         );
     }
 
+    public function test_it_does_not_check_for_vector_support_when_the_model_has_no_embedding()
+    {
+        $this->model();
+
+        $model = new DatabaseModelWithoutEmbedding(['id' => 1, 'name' => 'Document']);
+        $model->exists = true;
+
+        $engine = new class extends DatabaseEngine
+        {
+            public $checkedForVectorSupport = false;
+
+            protected function supportsVectorSearch($model): bool
+            {
+                $this->checkedForVectorSupport = true;
+
+                return parent::supportsVectorSearch($model);
+            }
+        };
+
+        $engine->update($model->newCollection([$model]));
+
+        $this->assertFalse($engine->checkedForVectorSupport);
+    }
+
     protected function model(): DatabaseSemanticModel
     {
         $connection = new PostgresConnection(new PDO('sqlite::memory:'), '', '', ['driver' => 'pgsql']);
@@ -230,4 +254,11 @@ class DatabaseSemanticModel extends Model
     {
         return $this->getKey();
     }
+}
+
+class DatabaseModelWithoutEmbedding extends Model
+{
+    protected $table = 'documents';
+
+    protected $guarded = [];
 }

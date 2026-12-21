@@ -19,7 +19,7 @@ trait PerformsDatabaseVectorSearch
 
         $model = $models->first();
 
-        if (! $this->supportsVectorSearch($model) || ! method_exists($model, 'toSearchableEmbedding')) {
+        if (! method_exists($model, 'toSearchableEmbedding') || ! $this->supportsVectorSearch($model)) {
             return;
         }
 
